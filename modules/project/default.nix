@@ -14,7 +14,7 @@
   status = import ../../lib/status.nix {inherit lib pkgs;} {
     base = ''"$(git rev-parse --show-toplevel 2>/dev/null || pwd)"'';
     dirs = lib.unique (
-      lib.filter (dir: dir != null) (lib.mapAttrsToList (_: harness: harness.project.skillsDir) cfg.resolved.harnesses)
+      lib.filter (dir: dir != null) (lib.mapAttrsToList (_: harness: harness.project.skillsDir) cfg.resolved.harnesses) ++ map dirOf (lib.attrNames cfg.resolved.projectSkillLinks)
     );
   };
 

@@ -84,6 +84,49 @@
   };
 
   failures = lib.runTests {
+    testLockedSkillPlacement = {
+      expr = skillLinks (evalHome {
+        defaults.skills.entries = {
+          shared.source = ./fixtures/single;
+          swarm = {
+            source = ./fixtures/single;
+            harnesses = ["opencode"];
+          };
+        };
+        codex.enable = true;
+        claude-code.enable = true;
+        opencode = {
+          enable = true;
+          package = null;
+        };
+      });
+      expected = [".agents/skills/shared" ".claude/skills/shared" ".config/opencode/skills/swarm"];
+    };
+    testPrivateTargetCannotLeakIntoSharedDirectory = {
+      expr =
+        fails
+        (evalHome {
+          defaults.skills.entries.single = {
+            source = ./fixtures/single;
+            harnesses = ["opencode"];
+          };
+          defaults.skills.sources.single = ./fixtures/single;
+          codex.enable = true;
+        }).file;
+      expected = true;
+    };
+    testUnsupportedTargetFails = {
+      expr =
+        fails
+        (evalHome {
+          defaults.skills.entries.single = {
+            source = ./fixtures/single;
+            harnesses = ["codex"];
+          };
+          codex.enable = true;
+        }).file;
+      expected = true;
+    };
     testEachHarnessGetsDefaultSkillsPlusItsOwnMinusItsExclusions = {
       expr = skillLinks home;
       expected = [
@@ -520,6 +563,43 @@
     claude-code.enable = true;
   };
 in {
+  skill-lock-cli =
+    pkgs.runCommand "agent-skills-cli-tests" {
+      nativeBuildInputs = [pkgs.python3 pkgs.git pkgs.jq];
+    } ''
+      mkdir -p bin old new
+      echo before > old/SKILL.md
+      echo after > new/SKILL.md
+      cat > bin/nix-prefetch-git <<'EOF'
+      #!${pkgs.bash}/bin/bash
+      set -eu
+      while [[ $# -gt 0 ]]; do
+        case "$1" in --rev) rev=$2; shift;; esac
+        shift
+      done
+      dir=old
+      if [[ $rev == HEAD ]]; then rev=$(printf '%040d' 2); dir=new; fi
+      jq -n --arg rev "$rev" --arg path "$PWD/$dir" --arg hash "fixture-$dir" '{ $rev, $path, $hash }'
+      EOF
+      chmod +x bin/nix-prefetch-git
+      export PATH=$PWD/bin:$PATH
+      cli() { python ${../cli/agent-skills.py} "$@"; }
+      cli add example/repo --skill demo --rev "$(printf '%040d' 1)"
+      cli list | grep 'example/repo'
+      cp skills.lock.json initial
+      cli diff demo > review
+      grep '^-before' review
+      grep '^+after' review
+      cmp initial skills.lock.json
+      cli update demo
+      jq -e '.skills.demo.hash == "fixture-new"' skills.lock.json
+      cli update demo | grep unchanged
+      cli remove demo
+      test -z "$(cli list)"
+      if cli add example/repo --skill demo --path ../bad; then exit 1; fi
+      test -z "$(cli list)"
+      touch "$out"
+    '';
   eval =
     if failures == []
     then pkgs.runCommand "agent-tools-eval-tests" {} "touch $out"
