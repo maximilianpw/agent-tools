@@ -119,7 +119,13 @@ options through `agentsModules` (the `agents` set itself) and `harnessModules`
     harnesses = lib.filterAttrs (_: harness: harness.enable) (removeAttrs config (lib.attrNames options));
 
     skillsFor = name: harness: let
-      resolved = skills.resolve (config.defaults.skills.sources // harness.skills.sources);
+      discovered = skills.resolve (config.defaults.skills.sources // harness.skills.sources);
+      entries = lib.filterAttrs (_: entry: entry.harnesses == null || lib.elem name entry.harnesses) config.defaults.skills.entries;
+      collisions = lib.attrNames (builtins.intersectAttrs discovered config.defaults.skills.entries);
+      resolved =
+        if collisions != []
+        then throw "agent-skills: also declared in a legacy source: ${lib.concatStringsSep ", " collisions}"
+        else discovered // lib.mapAttrs (_: entry: "${entry.source}") entries;
       included = lib.optionals (harness.skills.include != null) harness.skills.include;
       unknown = lib.subtractLists (lib.attrNames resolved) (included ++ harness.skills.exclude);
     in
@@ -137,13 +143,23 @@ options through `agentsModules` (the `agents` set itself) and `harnessModules`
         harness.skills.exclude;
 
     # Harnesses may read the same directory; it then holds the union of their skills.
-    linksIn = dirOf: let
+    linksIn = scope: let
+      skillsDir = harness: harness.${scope}.skillsDir;
+      directory = harness: id:
+        if (config.defaults.skills.entries.${id}.harnesses or null) == ["opencode"]
+        then
+          (
+            if scope == "home"
+            then "${harness.home.configDir}/skills"
+            else ".opencode/skills"
+          )
+        else skillsDir harness;
       perHarness =
         lib.mapAttrsToList (
           name: harness:
-            lib.mapAttrs' (id: path: lib.nameValuePair "${dirOf harness}/${id}" path) (skillsFor name harness)
+            lib.mapAttrs' (id: path: lib.nameValuePair "${directory harness id}/${id}" path) (skillsFor name harness)
         )
-        (lib.filterAttrs (_: harness: dirOf harness != null) harnesses);
+        (lib.filterAttrs (_: harness: skillsDir harness != null) harnesses);
       pick = destination: paths:
         if lib.length (lib.unique paths) > 1
         then throw "agents: harnesses sharing ${destination} disagree on that skill: ${lib.concatStringsSep ", " (lib.unique paths)}"
@@ -162,6 +178,29 @@ options through `agentsModules` (the `agents` set itself) and `harnessModules`
       };
 
       defaults.skills.sources = sourcesOption "Skill directories or trees of them, given to every enabled harness.";
+      defaults.skills.entries = mkOption {
+        type = types.attrsOf (types.submodule {
+          options = {
+            source = mkOption {
+              type = types.path;
+              description = "Exact skill directory; never scanned during evaluation.";
+            };
+            harnesses = mkOption {
+              type = types.nullOr (types.listOf types.str);
+              default = null;
+              description = "Null for normal skills directories, or [\"opencode\"] for private discovery.";
+            };
+          };
+        });
+        default = {};
+        apply = lib.mapAttrs (id: entry:
+          if builtins.match "[a-z0-9]+(-[a-z0-9]+)*" id == null
+          then throw "agent-skills: invalid skill id `${id}`"
+          else if entry.harnesses != null && entry.harnesses != ["opencode"]
+          then throw "agent-skills: only OpenCode has a verified private discovery directory"
+          else entry);
+        description = "Per-skill entries, typically from lib.readSkillLock.";
+      };
 
       resolved = {
         harnesses = mkOption {
@@ -190,8 +229,8 @@ options through `agentsModules` (the `agents` set itself) and `harnessModules`
     config.resolved = {
       inherit harnesses;
       packages = lib.filter (package: package != null) (lib.mapAttrsToList (_: harness: harness.package) harnesses);
-      homeSkillLinks = linksIn (harness: harness.home.skillsDir);
-      projectSkillLinks = linksIn (harness: harness.project.skillsDir);
+      homeSkillLinks = linksIn "home";
+      projectSkillLinks = linksIn "project";
     };
   };
 in {

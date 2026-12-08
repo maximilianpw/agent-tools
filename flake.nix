@@ -31,6 +31,14 @@
       imports = [./modules/home.nix llmAgentsPackages];
     };
 
+    lib.readSkillLock = import ./lib/read-skill-lock.nix;
+
+    packages = eachSystem (system: let
+      pkgs = nixpkgs.legacyPackages.${system};
+    in {
+      agent-skills = pkgs.callPackage ./cli {};
+    });
+
     lib.mkProject = {
       pkgs,
       modules ? [],

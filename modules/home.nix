@@ -278,7 +278,7 @@
 
   status = import ../lib/status.nix {inherit lib pkgs;} {
     base = ''"$HOME"'';
-    dirs = skillsDirs;
+    dirs = lib.unique (skillsDirs ++ map dirOf (lib.attrNames cfg.resolved.homeSkillLinks));
   };
 in {
   imports = [
